@@ -32,6 +32,7 @@ import { FILE_UPLOAD_MAX_BYTES, ROOM_ID_BYTES } from "../app_constants";
 
 import { encodeFilesForUpload } from "./FileManager";
 import { saveFilesToFirebase } from "./firebase";
+import { getWorkspaceIdToken } from "./workspace";
 
 import type { WS_SUBTYPES } from "../app_constants";
 
@@ -218,7 +219,10 @@ export const importFromBackend = async (
   decryptionKey: string,
 ): Promise<ImportedDataState> => {
   try {
-    const response = await fetch(`${BACKEND_V2_GET}${id}`);
+    const idToken = await getWorkspaceIdToken();
+    const response = await fetch(`${BACKEND_V2_GET}${id}`, {
+      headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
+    });
 
     if (!response.ok) {
       window.alert(t("alerts.importBackendFailed"));
@@ -287,8 +291,13 @@ export const exportToBackend = async (
       maxBytes: FILE_UPLOAD_MAX_BYTES,
     });
 
+    const idToken = await getWorkspaceIdToken();
     const response = await fetch(BACKEND_V2_POST, {
       method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+      },
       body: payload.buffer,
     });
     const json = await response.json();

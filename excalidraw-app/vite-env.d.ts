@@ -38,6 +38,12 @@ interface ImportMetaEnv {
 
   VITE_APP_GIT_SHA: string;
 
+  VITE_APP_SELF_HOSTED: string;
+
+  VITE_APP_REQUIRE_AUTH: string;
+
+  VITE_APP_ALLOWED_EMAILS: string;
+
   MODE: string;
 
   DEV: string;

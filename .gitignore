@@ -13,6 +13,7 @@
 *.tgz
 build
 dist
+.firebase/
 firebase
 logs
 node_modules

@@ -17,6 +17,7 @@ import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 
 import { cacheMermaidChunks } from "../data/cacheMermaidChunks";
 import { TTDIndexedDBAdapter } from "../data/TTDStorage";
+import { getWorkspaceIdToken } from "../data/workspace";
 
 export const AIComponents = ({
   excalidrawAPI,
@@ -62,6 +63,7 @@ export const AIComponents = ({
 
           const textFromFrameChildren = getTextFromElements(children);
 
+          const idToken = await getWorkspaceIdToken();
           const response = await fetch(
             `${
               import.meta.env.VITE_APP_AI_BACKEND
@@ -71,6 +73,7 @@ export const AIComponents = ({
               headers: {
                 Accept: "text/event-stream",
                 "Content-Type": "application/json",
+                ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
               },
               body: JSON.stringify({
                 texts: textFromFrameChildren,
@@ -166,10 +169,12 @@ export const AIComponents = ({
         onTextSubmit={async (props) => {
           const { onChunk, onStreamCreated, signal, messages } = props;
 
+          const idToken = await getWorkspaceIdToken();
           const result = await TTDStreamFetch({
             url: `${
               import.meta.env.VITE_APP_AI_BACKEND
             }/v1/ai/text-to-diagram/chat-streaming`,
+            headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
             messages,
             onChunk,
             onStreamCreated,

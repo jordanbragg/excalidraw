@@ -89,6 +89,7 @@ import {
   saveFilesToFirebase,
   saveToFirebase,
 } from "../data/firebase";
+import { getWorkspaceIdToken } from "../data/workspace";
 import {
   importUsernameFromLocalStorage,
   saveUsernameToLocalStorage,
@@ -662,6 +663,11 @@ class Collab extends PureComponent<CollabProps, CollabState> {
       this.portal.socket = this.portal.open(
         socketIOClient(import.meta.env.VITE_APP_WS_SERVER_URL, {
           transports: ["websocket", "polling"],
+          auth: (cb) => {
+            getWorkspaceIdToken()
+              .then((token) => cb(token ? { token } : {}))
+              .catch(() => cb({}));
+          },
         }),
         roomId,
         roomKey,

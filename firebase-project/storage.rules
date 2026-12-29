@@ -1,11 +1,29 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
-    match /{files}/rooms/{room}/{file} {
-    	allow get, write: if true;
+    // Owner-only lockdown: replace jordan.w.bragg@gmail.com (or deploy via CI, which injects ALLOWED_EMAILS).
+    function isOwner() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in ['jordan.w.bragg@gmail.com'];
     }
-    match /{files}/shareLinks/{shareLink}/{file} {
-    	allow get, write: if true;
+
+    // Collab room and share-link encrypted image attachments
+    match /files/rooms/{room}/{file} {
+      allow get, write: if isOwner();
+    }
+    match /files/shareLinks/{shareLink}/{file} {
+      allow get, write: if isOwner();
+    }
+
+    // Personal cloud workspace images and large scene payloads
+    match /files/users/{uid}/{allPaths=**} {
+      allow read, write: if isOwner() && request.auth.uid == uid;
+    }
+
+    // Deny everything else by default
+    match /{allPaths=**} {
+      allow read, write: if false;
     }
   }
 }

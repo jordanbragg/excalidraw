@@ -1,0 +1,281 @@
+name: Deploy Self-Hosted Excalidraw to GCP
+
+on:
+  push:
+    branches:
+      - prod
+  pull_request:
+    branches:
+      - prod
+  workflow_dispatch:
+    inputs:
+      deploy_backend:
+        description: "Force deploy gcp-backend to Cloud Run"
+        type: boolean
+        default: false
+      deploy_frontend:
+        description: "Force build & deploy frontend to Firebase Hosting"
+        type: boolean
+        default: false
+      deploy_rules:
+        description: "Force deploy Firestore & Storage rules"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-gcp-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  detect-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.filter.outputs.backend == 'true' || inputs.deploy_backend == true }}
+      frontend: ${{ steps.filter.outputs.frontend == 'true' || inputs.deploy_frontend == true }}
+      rules: ${{ steps.filter.outputs.rules == 'true' || inputs.deploy_rules == true }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            backend:
+              - 'gcp-backend/**'
+            frontend:
+              - 'excalidraw-app/**'
+              - 'packages/**'
+              - 'public/**'
+              - 'scripts/**'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
+              - 'firebase.json'
+            rules:
+              - 'firebase-project/firestore.rules'
+              - 'firebase-project/storage.rules'
+              - 'firebase-project/firestore.indexes.json'
+
+  ci-backend:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: gcp-backend/package.json
+
+      - name: Install and verify gcp-backend
+        working-directory: gcp-backend
+        run: |
+          npm install
+          npm run typecheck
+          npm run build
+
+  deploy-backend:
+    needs: [detect-changes, ci-backend]
+    if: |
+      needs.detect-changes.outputs.backend == 'true' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy gcp-backend to Cloud Run
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION: ${{ vars.GCP_REGION }}
+          GCS_BUCKET: ${{ vars.GCS_BUCKET }}
+          GCP_RUNTIME_SA: ${{ vars.GCP_RUNTIME_SA }}
+          ALLOWED_ORIGINS: ${{ vars.ALLOWED_ORIGINS }}
+          ALLOWED_EMAILS: ${{ vars.ALLOWED_EMAILS }}
+          AI_TEXT_MODEL: ${{ vars.AI_TEXT_MODEL || 'gemini-3.5-flash' }}
+          AI_CODE_MODEL: ${{ vars.AI_CODE_MODEL || 'gemini-3.5-flash' }}
+          VERTEX_AI_LOCATION: ${{ vars.VERTEX_AI_LOCATION || 'global' }}
+          REQUIRE_AUTH_ALL: ${{ vars.REQUIRE_AUTH_ALL || 'true' }}
+          REQUIRE_AUTH_FOR_AI: ${{ vars.REQUIRE_AUTH_FOR_AI || 'true' }}
+          APP_URL: ${{ vars.APP_URL }}
+          MCP_API_KEY: ${{ secrets.MCP_API_KEY }}
+          MCP_OWNER_UID: ${{ vars.MCP_OWNER_UID }}
+        run: |
+          cat > /tmp/cloudrun-env.yaml <<EOF
+          GOOGLE_CLOUD_PROJECT: "${GCP_PROJECT_ID}"
+          GOOGLE_CLOUD_LOCATION: "${GCP_REGION}"
+          VERTEX_AI_LOCATION: "${VERTEX_AI_LOCATION}"
+          GCS_BUCKET: "${GCS_BUCKET}"
+          ALLOWED_ORIGINS: "${ALLOWED_ORIGINS}"
+          REQUIRE_AUTH_ALL: "${REQUIRE_AUTH_ALL}"
+          REQUIRE_AUTH_FOR_AI: "${REQUIRE_AUTH_FOR_AI}"
+          ALLOWED_EMAILS: "${ALLOWED_EMAILS}"
+          AI_TEXT_MODEL: "${AI_TEXT_MODEL}"
+          AI_CODE_MODEL: "${AI_CODE_MODEL}"
+          APP_URL: "${APP_URL}"
+          MCP_API_KEY: "${MCP_API_KEY}"
+          MCP_OWNER_UID: "${MCP_OWNER_UID}"
+          EOF
+
+          gcloud run deploy excalidraw-backend \
+            --project "${GCP_PROJECT_ID}" \
+            --source ./gcp-backend \
+            --region "${GCP_REGION}" \
+            --service-account "${GCP_RUNTIME_SA}" \
+            --allow-unauthenticated \
+            --session-affinity \
+            --timeout=3600 \
+            --min-instances=0 \
+            --max-instances=2 \
+            --memory=512Mi \
+            --cpu=1 \
+            --env-vars-file=/tmp/cloudrun-env.yaml
+
+  ci-frontend:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck monorepo
+        run: pnpm test:typecheck
+
+      - name: Build production bundle (PR check)
+        if: github.event_name == 'pull_request'
+        env:
+          VITE_APP_SELF_HOSTED: "true"
+        run: pnpm build:app:docker
+
+  deploy-frontend:
+    needs: [detect-changes, ci-frontend]
+    if: |
+      needs.detect-changes.outputs.frontend == 'true' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Write and verify production env config
+        env:
+          BACKEND_URL: ${{ vars.BACKEND_URL }}
+          ALLOWED_EMAILS: ${{ vars.ALLOWED_EMAILS }}
+          REQUIRE_AUTH: ${{ vars.REQUIRE_AUTH_ALL || 'true' }}
+          FIREBASE_CONFIG: ${{ secrets.VITE_APP_FIREBASE_CONFIG }}
+        run: |
+          cat > .env.production.local <<EOF
+          VITE_APP_WS_SERVER_URL=${BACKEND_URL}
+          VITE_APP_BACKEND_V2_GET_URL=${BACKEND_URL}/api/v2/
+          VITE_APP_BACKEND_V2_POST_URL=${BACKEND_URL}/api/v2/post/
+          VITE_APP_AI_BACKEND=${BACKEND_URL}
+          VITE_APP_FIREBASE_CONFIG='${FIREBASE_CONFIG}'
+          VITE_APP_SELF_HOSTED=true
+          VITE_APP_REQUIRE_AUTH=${REQUIRE_AUTH}
+          VITE_APP_ALLOWED_EMAILS=${ALLOWED_EMAILS}
+          VITE_APP_DISABLE_SENTRY=true
+          VITE_APP_ENABLE_TRACKING=false
+          VITE_APP_PLUS_LP=
+          VITE_APP_PLUS_APP=
+          VITE_APP_PLUS_EXPORT_PUBLIC_KEY=
+          VITE_APP_LIBRARY_BACKEND=
+          VITE_APP_LIBRARY_URL=https://libraries.excalidraw.com
+          EOF
+
+          node scripts/verify-selfhosted-env.mjs
+
+      - name: Build frontend
+        run: pnpm build:app:docker
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+
+      - name: Deploy to Firebase Hosting
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+        run: npx --yes firebase-tools deploy --only hosting --project "${GCP_PROJECT_ID}" --non-interactive
+
+  deploy-rules:
+    needs: detect-changes
+    if: |
+      needs.detect-changes.outputs.rules == 'true' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Inject ALLOWED_EMAILS into Firestore and Storage rules
+        env:
+          ALLOWED_EMAILS: ${{ vars.ALLOWED_EMAILS }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const emails = (process.env.ALLOWED_EMAILS || "")
+              .split(",")
+              .map((s) => s.trim().toLowerCase())
+              .filter(Boolean);
+            if (emails.length === 0) {
+              console.error("ALLOWED_EMAILS variable must be set before deploying rules.");
+              process.exit(1);
+            }
+            const listLiteral = "[" + emails.map((e) => JSON.stringify(e)).join(", ") + "]";
+            for (const file of ["firebase-project/firestore.rules", "firebase-project/storage.rules"]) {
+              const content = fs.readFileSync(file, "utf8");
+              if (!content.includes("[\x27YOUR_EMAIL\x27]")) {
+                console.log(`${file} already has explicit emails configured; leaving as-is.`);
+                continue;
+              }
+              fs.writeFileSync(file, content.replaceAll("[\x27YOUR_EMAIL\x27]", listLiteral));
+            }
+          '
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+
+      - name: Deploy Firestore and Storage rules
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+        run: npx --yes firebase-tools deploy --only firestore:rules,storage --project "${GCP_PROJECT_ID}" --non-interactive

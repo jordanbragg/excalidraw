@@ -1,19 +1,22 @@
-import { loginIcon } from "@excalidraw/excalidraw/components/icons";
+import { LibraryIcon, loginIcon } from "@excalidraw/excalidraw/components/icons";
 import { POINTER_EVENTS } from "@excalidraw/common";
 import { useI18n } from "@excalidraw/excalidraw/i18n";
 import { WelcomeScreen } from "@excalidraw/excalidraw/index";
 import React from "react";
 
 import { isExcalidrawPlusSignedUser } from "../app_constants";
+import { isSelfHostedApp } from "../data/workspace";
 
 export const AppWelcomeScreen: React.FC<{
   onCollabDialogOpen: () => any;
+  onWorkspaceOpen?: () => void;
   isCollabEnabled: boolean;
 }> = React.memo((props) => {
   const { t } = useI18n();
+  const selfHosted = isSelfHostedApp();
   let headingContent;
 
-  if (isExcalidrawPlusSignedUser) {
+  if (!selfHosted && isExcalidrawPlusSignedUser) {
     headingContent = t("welcomeScreen.app.center_heading_plus")
       .split(/(Excalidraw\+)/)
       .map((bit, idx) => {
@@ -64,16 +67,26 @@ export const AppWelcomeScreen: React.FC<{
               onSelect={() => props.onCollabDialogOpen()}
             />
           )}
-          {!isExcalidrawPlusSignedUser && (
-            <WelcomeScreen.Center.MenuItemLink
-              href={`${
-                import.meta.env.VITE_APP_PLUS_LP
-              }/plus?utm_source=excalidraw&utm_medium=app&utm_content=welcomeScreenGuest`}
+          {selfHosted ? (
+            <WelcomeScreen.Center.MenuItem
+              onSelect={() => props.onWorkspaceOpen?.()}
               shortcut={null}
-              icon={loginIcon}
+              icon={LibraryIcon}
             >
-              {t("labels.signUp")}
-            </WelcomeScreen.Center.MenuItemLink>
+              My Drawings
+            </WelcomeScreen.Center.MenuItem>
+          ) : (
+            !isExcalidrawPlusSignedUser && (
+              <WelcomeScreen.Center.MenuItemLink
+                href={`${
+                  import.meta.env.VITE_APP_PLUS_LP
+                }/plus?utm_source=excalidraw&utm_medium=app&utm_content=welcomeScreenGuest`}
+                shortcut={null}
+                icon={loginIcon}
+              >
+                {t("labels.signUp")}
+              </WelcomeScreen.Center.MenuItemLink>
+            )
           )}
         </WelcomeScreen.Center.Menu>
       </WelcomeScreen.Center>

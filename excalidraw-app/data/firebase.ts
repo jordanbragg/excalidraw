@@ -55,10 +55,15 @@ const lazy = <T>(load: () => Promise<T>) => {
     }));
 };
 
-const _initializeFirebase = lazy(async () => {
+export const isFirebaseConfigured = (): boolean =>
+  Boolean(FIREBASE_CONFIG && FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.projectId);
+
+export const getFirebaseContext = lazy(async () => {
   const sdk = await import("./firebaseSDK");
   return { sdk, app: sdk.initializeApp(FIREBASE_CONFIG) };
 });
+
+const _initializeFirebase = getFirebaseContext;
 
 const _loadFirestore = lazy(async () => {
   const { sdk, app } = await _initializeFirebase();
@@ -282,13 +287,27 @@ export const loadFilesFromFirebase = async (
   const loadedFiles: BinaryFileData[] = [];
   const erroredFiles = new Map<FileId, true>();
 
+  let authHeader: Record<string, string> | undefined;
+  try {
+    const { sdk, app } = await _initializeFirebase();
+    const currentUser = sdk.getAuth(app).currentUser;
+    const idToken = currentUser ? await currentUser.getIdToken() : null;
+    if (idToken) {
+      authHeader = { Authorization: `Firebase ${idToken}` };
+    }
+  } catch {
+    // Proceed unauthenticated when Firebase Auth isn't active
+  }
+
   await Promise.all(
     [...new Set(filesIds)].map(async (id) => {
       try {
         const url = `https://firebasestorage.googleapis.com/v0/b/${
           FIREBASE_CONFIG.storageBucket
         }/o/${encodeURIComponent(prefix.replace(/^\//, ""))}%2F${id}`;
-        const response = await fetch(`${url}?alt=media`);
+        const response = await fetch(`${url}?alt=media`, {
+          headers: authHeader,
+        });
         if (response.status < 400) {
           const arrayBuffer = await response.arrayBuffer();
 

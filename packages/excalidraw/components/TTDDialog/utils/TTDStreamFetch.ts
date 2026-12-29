@@ -10,6 +10,7 @@ interface RateLimitInfo {
 interface StreamingOptions {
   url: string;
   messages: readonly LLMMessage[];
+  headers?: Record<string, string>;
   onChunk?: (chunk: string) => void;
   extractRateLimits?: boolean;
   signal?: AbortSignal;
@@ -87,6 +88,7 @@ export async function TTDStreamFetch(
   const {
     url,
     messages,
+    headers,
     onChunk,
     onStreamCreated,
     extractRateLimits = true,
@@ -103,6 +105,7 @@ export async function TTDStreamFetch(
       headers: {
         Accept: "text/event-stream",
         "Content-Type": "application/json",
+        ...headers,
       },
       body: JSON.stringify({ messages }),
       signal,

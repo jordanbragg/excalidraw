@@ -1,10 +1,15 @@
 import { DefaultSidebar, Sidebar, THEME } from "@excalidraw/excalidraw";
 import {
+  LibraryIcon,
   messageCircleIcon,
   presentationIcon,
 } from "@excalidraw/excalidraw/components/icons";
 import { LinkButton } from "@excalidraw/excalidraw/components/LinkButton";
 import { useUIAppState } from "@excalidraw/excalidraw/context/ui-appState";
+
+import { isSelfHostedApp } from "../data/workspace";
+
+import { WorkspaceSidebar } from "./WorkspaceSidebar";
 
 import "./AppSidebar.scss";
 
@@ -67,6 +72,25 @@ const SidebarPromoCopy = (props: SidebarPromoCopyProps) => {
 
 export const AppSidebar = () => {
   const { theme, openSidebar } = useUIAppState();
+
+  if (isSelfHostedApp()) {
+    return (
+      <DefaultSidebar>
+        <DefaultSidebar.TabTriggers>
+          <Sidebar.TabTrigger
+            tab="workspace"
+            style={{ opacity: openSidebar?.tab === "workspace" ? 1 : 0.6 }}
+            title="My Drawings"
+          >
+            {LibraryIcon}
+          </Sidebar.TabTrigger>
+        </DefaultSidebar.TabTriggers>
+        <Sidebar.Tab tab="workspace">
+          <WorkspaceSidebar />
+        </Sidebar.Tab>
+      </DefaultSidebar>
+    );
+  }
 
   return (
     <DefaultSidebar>

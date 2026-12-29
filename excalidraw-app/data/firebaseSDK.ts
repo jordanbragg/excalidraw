@@ -6,10 +6,30 @@
 // helper, which prevents Rollup from tree-shaking destructured imports.
 export { initializeApp } from "firebase/app";
 export {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signOut,
+  onAuthStateChanged,
+} from "firebase/auth";
+export {
   getFirestore,
+  collection,
   doc,
   getDoc,
+  getDocs,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  query,
+  orderBy,
   runTransaction,
   Bytes,
 } from "firebase/firestore";
-export { getStorage, ref, uploadBytes } from "firebase/storage";
+export {
+  getStorage,
+  ref,
+  uploadBytes,
+  getBytes,
+  deleteObject,
+} from "firebase/storage";
